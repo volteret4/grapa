@@ -46,6 +46,14 @@ img { max-width: 100%; }
 .mini-mast { font: 28px/1 var(--display); letter-spacing: .06em; text-decoration: none; }
 .strip nav { display: flex; gap: 18px; flex-wrap: wrap; font-size: 15px; }
 .strip nav a { text-decoration: none; }
+.reroll {
+  margin-left: auto; width: 36px; height: 36px; border-radius: 50%; border: 2px solid var(--ink);
+  display: grid; place-items: center; font: 22px/1 var(--type); text-decoration: none; color: var(--ink);
+  background: var(--paper); box-shadow: 2px 2px 0 var(--ink); transition: transform .4s;
+}
+.reroll:hover { color: var(--paper); background: var(--red); border-color: var(--red); transform: rotate(-90deg); }
+.reroll.spin { animation: spin .6s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
 
 main { max-width: 1120px; margin: 0 auto; padding: 24px; }
 
@@ -59,7 +67,6 @@ main { max-width: 1120px; margin: 0 auto; padding: 24px; }
 .ransom span:nth-child(4) { border: 4px solid var(--ink); font-family: var(--serif); font-weight: 600; transform: rotate(5deg); }
 .ransom span:nth-child(5) { background: var(--paper-2); transform: rotate(-6deg) translateY(-.04em); }
 .tagline { font: 20px var(--type); margin: 18px 0 4px; }
-.issue { font: 14px var(--type); color: var(--muted); margin: 0; }
 
 .kicker { font: 14px var(--type); text-transform: uppercase; letter-spacing: .08em; color: var(--red); margin: 0 0 4px; }
 .byline { font: 15px var(--type); margin: 4px 0 8px; }

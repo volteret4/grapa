@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Busca reseñas, entrevistas y artículos de los artistas de Encarta y los guarda en articles.db.
 
-    ~/Scripts/python_venv/bin/python -I fetch.py                  # artistas sin artículos en music-fuzzy, weight >= 25
-    ~/Scripts/python_venv/bin/python -I fetch.py --min-weight 10 --limit 200
-    ~/Scripts/python_venv/bin/python -I fetch.py --artist "Swans" --todos
-    ~/Scripts/python_venv/bin/python -I fetch.py --solo adm       # o wp
+    ~/.local/share/venvs/Music_articles/bin/python -I fetch.py                  # artistas sin artículos en music-fuzzy, weight >= 25
+    ~/.local/share/venvs/Music_articles/bin/python -I fetch.py --min-weight 10 --limit 200
+    ~/.local/share/venvs/Music_articles/bin/python -I fetch.py --artist "Swans" --todos
+    ~/.local/share/venvs/Music_articles/bin/python -I fetch.py --solo adm       # o wp
 
 Fuentes:
   adm  AnyDecentMusic: busca el artista, entra en cada disco y descarga las reseñas enlazadas («Read Review»).
@@ -154,6 +154,60 @@ def paragraphs(fragment_html):
     return out
 
 
+DATE_META = ('article:published_time', 'og:published_time', 'datepublished', 'pubdate', 'publishdate', 'publish-date',
+             'publication_date', 'date', 'dc.date.issued', 'dc.date', 'parsely-pub-date', 'sailthru.date', 'article.published')
+URL_DATE = re.compile(r'/((?:19|20)\d\d)[/-](0[1-9]|1[0-2])(?:[/-](0[1-9]|[12]\d|3[01]))?/')
+
+
+def iso_date(s):
+    """«2015-07-19T10:00:00Z», «2015/07/19», «July 19, 2015»… → '2015-07-19' (o '2015-07'), si es verosímil."""
+    s = (s or '').strip()
+    m = re.match(r'((?:19|20)\d\d)[-/.](\d{1,2})(?:[-/.](\d{1,2}))?', s)
+    if m:
+        y, mo, d = int(m[1]), int(m[2]), int(m[3] or 0)
+    else:
+        try:
+            from email.utils import parsedate_to_datetime
+            dt = parsedate_to_datetime(s)
+            y, mo, d = dt.year, dt.month, dt.day
+        except (TypeError, ValueError, IndexError):
+            months = 'jan feb mar apr may jun jul aug sep oct nov dec'.split()
+            m = re.search(r'\b([a-z]{3})[a-z]*\.? (\d{1,2}),? ((?:19|20)\d\d)\b', s.lower()) or \
+                re.search(r'\b(\d{1,2}) ([a-z]{3})[a-z]* ((?:19|20)\d\d)\b', s.lower())
+            if not m:
+                return None
+            a, b, y = m.groups()
+            mon, day = (a, b) if a.isalpha() else (b, a)
+            if mon not in months:
+                return None
+            y, mo, d = int(y), months.index(mon) + 1, int(day)
+    if not (1960 <= y <= time.localtime().tm_year and 1 <= mo <= 12 and 0 <= d <= 31):
+        return None
+    return f'{y}-{mo:02d}-{d:02d}' if d else f'{y}-{mo:02d}'
+
+
+def page_date(page_html, url=''):
+    """Fecha de publicación de una página: metadatos, JSON-LD, <time> y, si no, la que lleve la URL."""
+    try:
+        root = lhtml.fromstring(page_html)
+    except Exception:
+        root = None
+    if root is not None:
+        for el in root.xpath('//meta[@property or @name or @itemprop]'):
+            key = (el.get('property') or el.get('name') or el.get('itemprop') or '').lower()
+            if key in DATE_META and (d := iso_date(el.get('content'))):
+                return d
+        for js in root.xpath('//script[@type="application/ld+json"]/text()'):
+            m = re.search(r'"datePublished"\s*:\s*"([^"]+)"', js)
+            if m and (d := iso_date(m[1])):
+                return d
+        for t in root.xpath('//time[@datetime]/@datetime | //*[@itemprop="datePublished"]/@content'):
+            if d := iso_date(t):
+                return d
+    m = URL_DATE.search(url or '')
+    return iso_date('-'.join(g for g in m.groups() if g)) if m else None
+
+
 def extract(page_html, url):
     try:
         doc = Document(page_html, url=url)
@@ -294,9 +348,10 @@ def run_adm(net, artist, seen, pool):
 
     def fetch(rv):
         r = net.get(rv['url'])
-        title, paras = (None, [])
+        title, paras, date = (None, [], None)
         if r is not None and r.status_code == 200 and 'html' in r.headers.get('content-type', ''):
             title, paras = extract(r.text, r.url)
+            date = page_date(r.text, r.url)
         # Dominios caducados que ya sirven otra cosa (spam de casinos…): el texto tiene que nombrar al artista.
         if sum(map(len, paras)) < MIN_CHARS or not contains(artist_norm(' '.join(paras)), artist.key):
             paras = []
@@ -304,7 +359,7 @@ def run_adm(net, artist, seen, pool):
         return {
             'url': rv['url'], 'domain': domain, 'outlet': rv['outlet'] or OUTLETS.get(domain, domain), 'lang': 'en',
             'kind': 'reseña', 'title': title if title and len(title) < 200 else f'{artist.name}: {rv["album_name"]}',
-            'published': None, 'score': rv['score'], 'summary': rv['summary'], 'text': '\n\n'.join(paras),
+            'published': date, 'score': rv['score'], 'summary': rv['summary'], 'text': '\n\n'.join(paras),
             'artist': artist.id, 'album': rv['album'], 'source': 'adm'}
 
     return list(pool.map(fetch, reviews))

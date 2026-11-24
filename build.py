@@ -31,6 +31,7 @@ POLLO = HERE.parent
 MUSIC_FUZZY_DB = os.environ.get('MUSIC_FUZZY_DB', str(POLLO / 'music-fuzzy/db/sqlite/musica_local.sqlite'))
 ENCARTA_DB = os.environ.get('ENCARTA_DB', str(POLLO / 'encarta/encarta.db'))
 ARTICLES_DB = os.environ.get('ARTICLES_DB', str(HERE / 'articles.db'))
+DATES_DB = os.environ.get('DATES_DB', str(HERE / 'dates.db'))     # dates.py: fecha de lo que no la trae
 
 def _arg(name, default):
     return sys.argv[sys.argv.index(name) + 1] if name in sys.argv else default
@@ -44,9 +45,8 @@ ENCARTA_MIN = int(_arg('--encarta-min', 10 if PUBLICO else 0))
 
 MIN_CHARS = 600        # menos texto que esto no se lee aquí: solo se enlaza al original
 EXCERPT = 420          # extracto en tarjetas y en la versión pública
-FEATURED = 9           # artículos en portada
-
-MONTHS = 'enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre'.split()
+FEATURED = 10          # artículos en portada: uno destacado y nueve debajo
+SHARD = 100            # artículos por paquete de data/portada/: la portada elige de uno al azar
 
 # Nombres de cabecera para los dominios más habituales; el resto sale como dominio.
 OUTLETS = {
@@ -208,7 +208,10 @@ def load():
     def artist_rec(aid, aname, ainfo):
         if aid not in artists:
             info = json.loads(ainfo or '{}')
-            artists[aid] = {'id': aid, 'name': aname, 'img': info.get('img'), 'tags': (info.get('tags') or [])[:5],
+            tags = info.get('tags') or []
+            if isinstance(tags, str):
+                tags = [t.strip() for t in tags.split(',') if t.strip()]
+            artists[aid] = {'id': aid, 'name': aname, 'img': info.get('img'), 'tags': tags[:5],
                             'origin': info.get('origin') or info.get('country'), 'albums': {}}
         return artists[aid]
 
@@ -256,8 +259,8 @@ def load():
     if os.path.exists(ARTICLES_DB):
         ar = sqlite3.connect(f'file:{ARTICLES_DB}?mode=ro', uri=True)
         seen = {canon(x['url']) for x in articles}
-        for (nid, url, domain, outlet, lang, kind, title, score, summary, text, aid, bid) in ar.execute(
-                'SELECT id, url, domain, outlet, lang, kind, title, score, summary, text, artist, album FROM article'):
+        for (nid, url, domain, outlet, lang, kind, title, score, summary, text, aid, bid, published) in ar.execute(
+                'SELECT id, url, domain, outlet, lang, kind, title, score, summary, text, artist, album, published FROM article'):
             if canon(url) in seen or aid not in by_id:
                 continue
             seen.add(canon(url))
@@ -272,7 +275,7 @@ def load():
                 continue
             rec = {'id': f'n{nid}', 'outlet': outlet, 'domain': domain, 'url': url,
                    'title': clean_title(title, domain) or title, 'score': score, 'kind': kind, 'summary': summary,
-                   'lang': lang, 'paras': paras, 'artist': aid, 'album': album['key']}
+                   'lang': lang, 'paras': paras, 'artist': aid, 'album': album['key'], 'published': published}
             album['articles'].append(rec)
             articles.append(rec)
 
@@ -280,7 +283,51 @@ def load():
         a['albums'] = {k: v for k, v in a['albums'].items() if v['articles']}
     artists = {k: v for k, v in artists.items() if v['albums']}
     articles = [x for x in articles if x['artist'] in artists]
+
+    dates = {}
+    if os.path.exists(DATES_DB):
+        dt = sqlite3.connect(f'file:{DATES_DB}?mode=ro', uri=True)
+        dates = dict(dt.execute('SELECT url, published FROM pubdate WHERE published IS NOT NULL'))
+    for x in articles:
+        b = artists[x['artist']]['albums'][x['album']]
+        x['date'], x['approx'] = article_date(x.pop('published', None) or dates.get(x['url']) or url_date(x['url']),
+                                              b['year'], x['kind'])
     return artists, articles
+
+
+URL_DATE = re.compile(r'/((?:19|20)\d\d)[/-](0[1-9]|1[0-2])(?:[/-](0[1-9]|[12]\d|3[01]))?/')
+MESES = 'ene feb mar abr may jun jul ago sep oct nov dic'.split()
+APPROX_FROM = 2000
+
+
+def url_date(url):
+    m = URL_DATE.search(url or '')
+    return '-'.join(g for g in m.groups() if g) if m else None
+
+
+def article_date(date, album_year, kind):
+    """(fecha, aproximada). Una reseña fechada dos años antes que su disco es un error (la fecha de otra cosa
+    de la página): se descarta. Sin fecha, una reseña de un disco de APPROX_FROM en adelante toma su año, marcado
+    como aproximado; de discos anteriores suelen ser reediciones y el año engañaría, así que va sin fecha."""
+    year = int(album_year) if str(album_year or '').isdigit() else None
+    if date and year and int(date[:4]) < year - 1:
+        date = None
+    if date:
+        return date, False
+    if year and year >= APPROX_FROM and kind == 'reseña':
+        return str(year), True
+    return None, False
+
+
+def fmt_date(x):
+    d = x.get('date')
+    if not d:
+        return ''
+    if x.get('approx'):
+        return f'<span title="Fecha aproximada: año del disco">≈ {d}</span>'
+    parts = d.split('-')
+    text = ' '.join(filter(None, [str(int(parts[2])) if len(parts) > 2 else '', MESES[int(parts[1]) - 1] if len(parts) > 1 else '', parts[0]]))
+    return f'<time datetime="{d}">{text}</time>'
 
 
 # ---------- HTML ----------
@@ -313,11 +360,13 @@ def page(title, body, depth=0, cls=''):
 <title>{e(title)}</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Anton&family=Special+Elite&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="{up}style.css"></head>
+<link rel="stylesheet" href="{up}style.css">
+<script defer src="https://cloud.umami.is/script.js" data-website-id="5d84fd6c-0760-4a0c-a2d0-ffabb82179f5"></script></head>
 <body class="{cls}">
 <header class="strip"><a class="mini-mast" href="{up}index.html">GRAPA</a>
 <nav><a href="{up}index.html#artistas">Artistas</a><a href="{up}index.html#cabeceras">Cabeceras</a><a href="{up}azar.html">Al azar</a>
-<a class="ext" href="{e(ENCARTA_URL)}">Encarta</a></nav></header>
+<a class="ext" href="{e(ENCARTA_URL)}">Encarta</a></nav>
+<a class="reroll" href="{up}index.html" title="Otra colección de artículos" aria-label="Otra colección de artículos">↻</a></header>
 {body}
 <footer class="colophon">Grapa · recortes de prensa musical de music-fuzzy y de la búsqueda propia, cruzados con Encarta · {e(BUILT)}</footer>
 </body></html>
@@ -359,7 +408,7 @@ def card(x, artists, depth):
 
 def kicker(x):
     kind = KIND_LABEL.get(x['kind'])
-    return ' · '.join(filter(None, [e(kind) if kind else '', e(x['outlet']), 'ES' if x['lang'] == 'es' else '']))
+    return ' · '.join(filter(None, [e(kind) if kind else '', e(x['outlet']), 'ES' if x['lang'] == 'es' else '', fmt_date(x)]))
 
 
 def album_byline(b):
@@ -368,10 +417,79 @@ def album_byline(b):
     return f' · <i>{e(b["name"])}</i>' + (f' ({b["year"]})' if b['year'] else '')
 
 
+NOT_FRONT = re.compile(r'\b(win|giveaway|contest|sorteo|sorteamos|concurso|tickets?|entradas)\b', re.I)
+
+
+def portada_entry(x, artists):
+    """Lo que la portada necesita de un artículo para pintarlo en el navegador (k y b ya van escapados)."""
+    a = artists[x['artist']]
+    b = a['albums'][x['album']]
+    art = {'name': a['name'], 'cover': a['img']} if b.get('group') else b
+    return {'h': href_of(x, ''), 'x': bool(ext_attrs(x)), 'c': art.get('cover'), 'i': art['name'][:1],
+            'k': kicker(x), 's': x['score'], 't': x['title'] or f'{a["name"]}: {b["name"]}', 'a': a['id'],
+            'n': a['name'], 'b': album_byline(b), 'd': excerpt(x['paras'], 400), 'o': x['outlet']}
+
+
+# Pinta la portada (destacado + tarjetas) a partir de un paquete de data/portada/. Debe dar el mismo HTML que
+# build_index/card en Python, que es lo que se ve sin JavaScript.
+PORTADA_JS = '''
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#x27;'}[c]));
+const ext = (x) => (x.x ? ' class="ext" target="_blank" rel="noopener"' : '');
+const frame = (x, cls) => `<div class="${cls} frame"><span>${esc(x.i)}</span>${x.c ? `<img src="${esc(x.c)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}</div>`;
+const cut = (s, n) => (s.length <= n ? s : s.slice(0, n).replace(/\\s+\\S*$/, '').replace(/[,;:—-]+$/, '') + '…');
+const score = (x) => (x.s != null ? `<span class="score">${x.s}</span>` : '');
+function lead(x) {
+  return `<a href="${esc(x.h)}"${ext(x)}>${frame(x, 'lead-cover')}</a>
+  <div><p class="kicker">Portada · ${x.k}</p>
+  <h2><a href="${esc(x.h)}"${ext(x)}>${esc(x.t)}</a></h2>
+  <p class="byline"><a href="artista/${x.a}.html">${esc(x.n)}</a>${x.b}</p>
+  <p class="dek">${esc(x.d)}</p>
+  <p><a class="more" href="${esc(x.h)}"${ext(x)}>${x.x ? 'Leer en ' + esc(x.o) : 'Seguir leyendo'} →</a></p></div>`;
+}
+function card(x) {
+  return `<article class="card">
+  <a href="${esc(x.h)}"${ext(x)}>${frame(x, 'thumb')}</a>
+  <div><p class="kicker">${x.k} ${score(x)}</p>
+  <h3><a href="${esc(x.h)}"${ext(x)}>${esc(x.t)}</a></h3>
+  <p class="byline"><a href="artista/${x.a}.html">${esc(x.n)}</a>${x.b}</p>
+  <p class="dek">${esc(cut(x.d, 220))}</p></div>
+</article>`;
+}
+function show(pool) {
+  const pick = [...pool];
+  for (let i = pick.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [pick[i], pick[j]] = [pick[j], pick[i]]; }
+  const [first, ...rest] = pick.slice(0, FEATURED);
+  document.querySelector('.lead').innerHTML = lead(first);
+  document.querySelector('.cards.issue').innerHTML = rest.map(card).join('');
+}
+let shard = 0;
+show(PORTADA);
+const reroll = document.querySelector('.reroll');
+reroll.addEventListener('click', async (ev) => {
+  ev.preventDefault();
+  if (SHARDS > 1) shard = (shard + 1 + Math.floor(Math.random() * (SHARDS - 1))) % SHARDS;
+  reroll.classList.add('spin');
+  try {
+    show(shard === 0 ? PORTADA : await (await fetch(`data/portada/${shard}.json`)).json());
+  } catch { show(PORTADA); }
+  reroll.classList.remove('spin');
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+});
+'''
+
+
 def build_index(artists, articles):
     readable = [x for x in articles if x['paras']]
-    rnd = random.Random(BUILT)
-    featured = rnd.sample(readable, min(FEATURED, len(readable)))
+    # Paquetes barajados de SHARD artículos: el primero va dentro de la página (la primera colección sale sin
+    # esperar a la red) y ↻ pide otro. Cada carga y cada ↻ eligen FEATURED al azar del paquete.
+    # Anuncios de gira, estrenos y sorteos no son portada.
+    pool = [x for x in readable if x['kind'] != 'noticia' and not NOT_FRONT.search(x['title'] or '')]
+    random.Random(BUILT).shuffle(pool)
+    shards = [[portada_entry(x, artists) for x in pool[i:i + SHARD]] for i in range(0, len(pool), SHARD)] or [[]]
+    (OUT / 'data' / 'portada').mkdir(parents=True, exist_ok=True)
+    for i, sh in enumerate(shards[1:], 1):
+        (OUT / 'data' / 'portada' / f'{i}.json').write_text(json.dumps(sh, ensure_ascii=False, separators=(',', ':')))
+    featured = pool[:FEATURED]
     lead, rest = featured[0], featured[1:]
     la = artists[lead['artist']]
     lb = la['albums'][lead['album']]
@@ -394,12 +512,10 @@ def build_index(artists, articles):
     outlet_list = ''.join(f'<li><a href="cabecera/{slugify(d)}.html">{e(n)}</a> <small>{c}</small></li>'
                           for (n, d), c in sorted(outlets.items(), key=lambda kv: -kv[1]))
 
-    now = datetime.date.today()
     body = f'''<main class="home">
 <div class="masthead">
   <h1 class="ransom" aria-label="Grapa"><span>G</span><span>R</span><span>A</span><span>P</span><span>A</span></h1>
   <p class="tagline">fanzine de recortes · reseñas y entrevistas de los artistas de Encarta</p>
-  <p class="issue">Nº {now.strftime("%y%m")} · {MONTHS[now.month - 1]} de {now.year} · {len(readable):,} artículos para leer · {len(artists):,} artistas</p>
 </div>
 
 <section class="lead">
@@ -412,7 +528,7 @@ def build_index(artists, articles):
 </section>
 
 <h2 class="section-tape">En este número</h2>
-<div class="cards">{"".join(card(x, artists, 0) for x in rest)}</div>
+<div class="cards issue">{"".join(card(x, artists, 0) for x in rest)}</div>
 
 <h2 class="section-tape" id="artistas">Artistas</h2>
 <input class="filter" type="search" placeholder="Filtrar artistas…" autocomplete="off">
@@ -422,6 +538,9 @@ def build_index(artists, articles):
 <ul class="outlets">{outlet_list}</ul>
 </main>
 <script>
+const FEATURED = {FEATURED}, SHARDS = {len(shards)};
+const PORTADA = {json.dumps(shards[0], ensure_ascii=False).replace('</', '<\\/')};
+{PORTADA_JS}
 const f = document.querySelector('.filter');
 const norm = (s) => s.normalize('NFKD').replace(/[\\u0300-\\u036f]/g, '').toLowerCase();
 f.addEventListener('input', () => {{
@@ -449,7 +568,9 @@ def build_artist(a):
     blocks = []
     for b in albums:
         items = []
-        for x in sorted(b['articles'], key=lambda x: (not x['paras'], x['outlet'])):
+        # Lo legible primero y, dentro, del más nuevo al más viejo (sin fecha, al final).
+        newest = sorted(b['articles'], key=lambda x: x['date'] or '', reverse=True)
+        for x in sorted(newest, key=lambda x: (not x['paras'], not x['date'])):
             score = f' <span class="score">{x["score"]}</span>' if x['score'] is not None else ''
             label = kicker(x)
             if x['paras'] and not PUBLICO:
@@ -552,6 +673,23 @@ def build_json(artists, articles):
         out['artists'][a['id']] = dict(kinds)
     (OUT / 'data').mkdir(exist_ok=True)
     (OUT / 'data' / 'artistas.json').write_text(json.dumps(out, ensure_ascii=False, separators=(',', ':')))
+
+    # data/cabeceras.json: cada medio con sus artículos y las fichas de Encarta (artistas + discos) que alimentan.
+    outlets = {}
+    for x in articles:
+        o = outlets.setdefault(x['domain'], {'nombre': x['outlet'], 'dominio': x['domain'], 'url': f'https://{x["domain"]}/',
+                                             'pagina': f'cabecera/{slugify(x["domain"])}.html', 'articulos': 0,
+                                             'fichas': set(), 'tipos': defaultdict(int)})
+        o['articulos'] += 1
+        o['tipos'][x['kind']] += 1
+        o['fichas'].add(x['artist'])
+        eid = artists[x['artist']]['albums'][x['album']]['eid']
+        if eid:
+            o['fichas'].add(eid)
+    rows = [{**{k: v for k, v in o.items() if k != 'fichas'}, 'notas': len(o['fichas']), 'tipos': dict(o['tipos'])}
+            for o in sorted(outlets.values(), key=lambda o: -o['articulos'])]
+    (OUT / 'data' / 'cabeceras.json').write_text(json.dumps({'built': BUILT, 'cabeceras': rows}, ensure_ascii=False,
+                                                            separators=(',', ':')))
 
 
 def main():

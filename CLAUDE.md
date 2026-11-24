@@ -29,6 +29,9 @@ Las reseñas son de sus medios: el texto completo es para uso en casa, la versi�
 (`https://volteret4.github.io/grapa/`) en todas sus versiones y añade «En la prensa» a las fichas de artista y
 disco y el enlace de «Artículos» en la portada. Si cambia la URL de publicación, cambiar `GRAPA_URL` allí.
 Los discos llevan ancla `#d<id>` en la página del artista.
+También `data/cabeceras.json` (`cabeceras`: nombre, dominio, url, pagina, articulos, notas, tipos), que la
+portada y la página «Artículos» de Encarta usan para listar las fuentes; «notas» es el nº de fichas de Encarta
+distintas (artistas + discos) que alimentan sus artículos. Si cambia su forma, avisar a quien mantenga Encarta.
 
 ## Fuentes
 
@@ -65,6 +68,19 @@ artículo, noticia) por la URL y el título (`KIND_RULES`). `HOST_INTERVAL` sepa
 El venv trae urllib3-future, que se bloquea si varios hilos comparten una `requests.Session`: `Net` usa una
 por hilo.
 
+## Fechas
+
+Cada artículo muestra su fecha de publicación en la línea roja (`fmt_date`). Orden: la de su fuente (WordPress
+la da; AnyDecentMusic no, y `fetch.py` la lee de la página desde que existe `page_date`), la de `dates.db`, la de
+la URL (`/2015/07/…`) y, en reseñas de discos de `APPROX_FROM` (2000) en adelante, el año del disco como «≈ 2011».
+De discos anteriores no se aproxima: suelen ser reseñas de reediciones. Una fecha dos años anterior al disco se
+descarta. `music-fuzzy` `feeds.post_date` es la fecha del raspado, no de publicación: no se usa.
+
+`dates.py` (venv) visita lo que no tiene fecha (`articles.db` sin `published` y las reseñas de `feeds`) y la saca
+de metadatos, JSON-LD o `<time>` (`fetch.page_date`), web a web, varias a la vez. Guarda en `dates.db` (aparte, para
+no chocar con `fetch.py`) también lo que no encontró; relanzarlo solo hace lo nuevo. Pasarlo de nuevo después de
+cada `fetch.py`: `./main.sh dates`.
+
 ## Limpieza del texto de music-fuzzy
 
 El `content` de `feeds` es texto raspado: párrafos partidos en trozos donde había un enlace o una cursiva,
@@ -77,8 +93,12 @@ como «solo enlace» si tiene nota o título. Los títulos genéricos («NME Rev
 
 ## Páginas
 
-`index.html` (artículo destacado y «En este número», al azar con la fecha como semilla; índice A–Z filtrable;
-cabeceras), `artista/<id Encarta>.html` (entrevistas y artículos, luego discos del más nuevo al más viejo,
+`index.html` (un destacado y nueve tarjetas, elegidos al azar en el navegador en cada carga; el ↻ de la barra
+superior saca otra colección sin recargar y en las demás páginas lleva a la portada; índice A–Z filtrable;
+cabeceras). Las candidatas (legibles, sin noticias) van barajadas en paquetes de `SHARD` en `data/portada/<n>.json`;
+el 0 va dentro de `index.html` para que la primera colección no espere a la red. `PORTADA_JS` pinta lo mismo
+que `card()`/`build_index` en Python, que es lo que se ve sin JavaScript: si cambia uno, cambiar el otro.
+Otras páginas: `artista/<id Encarta>.html` (entrevistas y artículos, luego discos del más nuevo al más viejo,
 noticias al final), `articulo/<id>.html` (solo local; `<id>` es el de `feeds` o `n<id>` el de `articles.db`),
 `cabecera/<dominio>.html`, `azar.html` y `data/artistas.json`.
 Estilo en `web/style.css` (se copia al build); portadas y fotos se enlazan a su origen, en blanco y negro.
