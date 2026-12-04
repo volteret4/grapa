@@ -22,6 +22,6 @@ cd grapa && ./main.sh
 
 Construye `site/` y lo sirve en <http://127.0.0.1:8790/>. Buscar artículos nuevos con `./main.sh fetch` necesita además `requests`, `lxml` y `readability-lxml`.
 
-## REPEAT-ONE
+## tumtumpa
 
-Este proyecto se enlaza desde el índice de [REPEAT-ONE](https://volteret4.github.io/repeat-one-web/), pero no se instala con él. Para los módulos que sí se instalan juntos, [mira su instalación](https://github.com/volteret4/repeat-one-web#instalación).
+Este proyecto se enlaza desde el índice de [tumtumpa](https://volteret4.github.io/tumtumpa-web/), pero no se instala con él. Para los módulos que sí se instalan juntos, [mira su instalación](https://github.com/volteret4/tumtumpa-web#instalación).
