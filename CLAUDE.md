@@ -12,7 +12,7 @@ sus fichas. Es un repo aparte de Encarta, con su propio GitHub Pages. Interfaz y
 ```
 
 `build.py`: `python3 -I`, solo biblioteca estándar. `fetch.py` necesita requests, lxml y readability-lxml:
-usa el venv de `~/Scripts/python_venv` (`VENV_PY`). `site/`, `gh/`, `articles.db` y `fetch.log` no van al repo.
+usa el venv `~/.local/share/venvs/Music_articles` (`VENV_PY`). `site/`, `gh/`, `articles.db` y `fetch.log` no van al repo.
 
 ## Dos versiones
 
